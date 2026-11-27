@@ -1,0 +1,57 @@
+{
+    "name": "sendrail/laravel",
+    "description": "Laravel integration for Sendrail, the Czech SMS API: facade, notification channel and webhook signature middleware",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["sendrail", "sms", "otp", "laravel", "notifications", "notification-channel", "czech"],
+    "homepage": "https://sendrail.cz",
+    "authors": [
+        {"name": "Sendrail", "email": "info@sendrail.cz", "homepage": "https://sendrail.cz"}
+    ],
+    "support": {
+        "docs": "https://sendrail.cz/docs",
+        "email": "info@sendrail.cz",
+        "issues": "https://github.com/sendrailcz/sendrail-laravel/issues",
+        "source": "https://github.com/sendrailcz/sendrail-laravel"
+    },
+    "require": {
+        "php": "^8.2",
+        "guzzlehttp/guzzle": "^7.8",
+        "guzzlehttp/psr7": "^2.5",
+        "illuminate/contracts": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/http": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/notifications": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/routing": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/support": "^11.0 || ^12.0 || ^13.0",
+        "sendrail/sendrail-php": "^1.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0 || ^10.0 || ^11.0",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^10.5 || ^11.5 || ^12.5"
+    },
+    "autoload": {
+        "psr-4": {"Sendrail\\Laravel\\": "src/"}
+    },
+    "autoload-dev": {
+        "psr-4": {"Sendrail\\Laravel\\Tests\\": "tests/"}
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --no-progress",
+        "check": ["@composer validate --strict", "@analyse", "@test"]
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "php-http/discovery": false
+        }
+    },
+    "extra": {
+        "branch-alias": {"dev-main": "1.0-dev"},
+        "laravel": {
+            "providers": ["Sendrail\\Laravel\\SendrailServiceProvider"],
+            "aliases": {"Sendrail": "Sendrail\\Laravel\\Facades\\Sendrail"}
+        }
+    }
+}
