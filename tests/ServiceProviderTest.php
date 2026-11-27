@@ -24,6 +24,8 @@ final class ServiceProviderTest extends TestCase
         self::assertSame('https://api.sendrail.cz', config('sendrail.base_url'));
         self::assertSame(20, config('sendrail.timeout'));
         self::assertSame(2, config('sendrail.max_retries'));
+        self::assertSame(300, config('sendrail.webhook_tolerance'));
+        self::assertFalse(config('sendrail.webhook_allow_missing_timestamp'));
     }
 
     public function testClientIsASingletonBuiltFromConfig(): void
@@ -106,7 +108,10 @@ final class ServiceProviderTest extends TestCase
 
     public function testVerifierNeedsTheSecret(): void
     {
-        self::assertInstanceOf(Verifier::class, $this->laravel()->make(Verifier::class));
+        $verifier = $this->laravel()->make(Verifier::class);
+        self::assertInstanceOf(Verifier::class, $verifier);
+        self::assertSame(300, self::property($verifier, 'tolerance'));
+        self::assertFalse(self::property($verifier, 'allowMissingTimestamp'));
 
         $this->laravel()->forgetInstance(Verifier::class);
         config(['sendrail.webhook_secret' => null]);

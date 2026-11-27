@@ -7,6 +7,7 @@ namespace Sendrail\Laravel\Http\Middleware;
 use Closure;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
+use Sendrail\Exception\InvalidWebhookPayloadException;
 use Sendrail\Exception\SignatureVerificationException;
 use Sendrail\Webhook\Event;
 use Sendrail\Webhook\Signature;
@@ -15,11 +16,13 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Lets through only requests signed by Sendrail (`X-Sendrail-Signature`), alias `sendrail.webhook`.
+ * Lets through only requests signed by Sendrail (`X-Sendrail-Signature`) and not older than
+ * `sendrail.webhook_tolerance` seconds; alias `sendrail.webhook`.
  *
  *     Route::post('/webhooks/sendrail', SendrailWebhookController::class)->middleware('sendrail.webhook');
  *
  * The verified event is then available with `VerifyWebhookSignature::event($request)`.
+ * A wrong signature or a stale timestamp answers 401, a signed body that is not an event 400.
  */
 class VerifyWebhookSignature
 {
@@ -34,21 +37,19 @@ class VerifyWebhookSignature
 
     public function handle(Request $request, Closure $next): Response
     {
-        $payload = $request->getContent();
-        $header = $request->headers->get(Signature::HEADER);
-
         $verifier = $this->container->make(Verifier::class);
         assert($verifier instanceof Verifier);
 
-        if (!$verifier->isValid($payload, $header)) {
-            throw new HttpException(401, 'Invalid Sendrail webhook signature.');
+        try {
+            $event = $verifier->parse($request->getContent(), $request->headers->get(Signature::HEADER));
+        } catch (InvalidWebhookPayloadException $e) {
+            throw new HttpException(400, 'The body is not a Sendrail event.', $e);
+        } catch (SignatureVerificationException $e) {
+            // the reason (wrong signature, too old) stays in the log, not in the answer
+            throw new HttpException(401, 'Invalid Sendrail webhook signature.', $e);
         }
 
-        try {
-            $request->attributes->set(self::ATTRIBUTE, Event::fromJson($payload));
-        } catch (SignatureVerificationException $e) {
-            throw new HttpException(400, 'The body is not a Sendrail event.', $e);
-        }
+        $request->attributes->set(self::ATTRIBUTE, $event);
 
         return $next($request);
     }

@@ -13,17 +13,29 @@ use Sendrail\Webhook\Verifier;
 
 final class WebhookMiddlewareTest extends TestCase
 {
-    private const BODY = '{"event":"message.final","message":{"id":"msg_5f0c9a1e7b2d4c8a9e01","status":"sent"}}';
+    /** The format sent before ids and timestamps were added. */
+    private const OLD_BODY = '{"event":"message.final","message":{"id":"msg_5f0c9a1e7b2d4c8a9e01","status":"sent"}}';
 
     protected function defineRoutes($router): void
     {
         Route::post('/webhooks/sendrail', static function (Request $request) {
             $event = VerifyWebhookSignature::event($request);
 
-            return response()->json(['type' => $event->type, 'id' => $event->data['id'] ?? null, 'status' => $event->data['status'] ?? null]);
+            return response()->json([
+                'event_id' => $event->id,
+                'timestamp' => $event->timestamp,
+                'type' => $event->type,
+                'id' => $event->data['id'] ?? null,
+                'status' => $event->data['status'] ?? null,
+            ]);
         })->middleware('sendrail.webhook');
 
         Route::post('/unprotected', static fn (Request $request) => VerifyWebhookSignature::event($request)->type);
+    }
+
+    private static function body(int $timestamp): string
+    {
+        return '{"id":"evt_msg_5f0c9a1e7b2d4c8a9e01","timestamp":' . $timestamp . ',"event":"message.final","message":{"id":"msg_5f0c9a1e7b2d4c8a9e01","status":"sent"}}';
     }
 
     /**
@@ -39,41 +51,89 @@ final class WebhookMiddlewareTest extends TestCase
         return $this->call('POST', '/webhooks/sendrail', [], [], [], $server, $body);
     }
 
-    public function testSignedEventPasses(): void
+    /**
+     * @return TestResponse<\Illuminate\Http\Response>|TestResponse<\Symfony\Component\HttpFoundation\Response>
+     */
+    private function signed(string $body, string $secret = 'whsec_test'): TestResponse
     {
-        $this->hook(self::BODY, Signature::compute(self::BODY, 'whsec_test'))
+        return $this->hook($body, Signature::compute($body, $secret));
+    }
+
+    public function testSignedFreshEventPasses(): void
+    {
+        $now = time();
+
+        $this->signed(self::body($now))
             ->assertOk()
-            ->assertExactJson(['type' => 'message.final', 'id' => 'msg_5f0c9a1e7b2d4c8a9e01', 'status' => 'sent']);
+            ->assertExactJson([
+                'event_id' => 'evt_msg_5f0c9a1e7b2d4c8a9e01',
+                'timestamp' => $now,
+                'type' => 'message.final',
+                'id' => 'msg_5f0c9a1e7b2d4c8a9e01',
+                'status' => 'sent',
+            ]);
     }
 
     public function testEventWithDataPasses(): void
     {
-        $body = '{"event":"optout.created","data":{"number":"+420777123456","scope":"bulk","source":"stop"}}';
+        $body = '{"id":"evt_9","timestamp":' . time() . ',"event":"optout.created","data":{"number":"+420777123456","scope":"bulk","source":"stop"}}';
 
-        $this->hook($body, Signature::compute($body, 'whsec_test'))
-            ->assertOk()
-            ->assertJson(['type' => 'optout.created']);
+        $this->signed($body)->assertOk()->assertJson(['type' => 'optout.created', 'event_id' => 'evt_9']);
     }
 
     public function testMissingSignatureIs401(): void
     {
-        $this->hook(self::BODY, null)->assertStatus(401);
+        $this->hook(self::body(time()), null)->assertStatus(401);
     }
 
     public function testWrongSignatureIs401(): void
     {
-        $this->hook(self::BODY, Signature::compute(self::BODY, 'another-secret'))->assertStatus(401);
-        $this->hook(self::BODY, hash_hmac('sha256', self::BODY, 'whsec_test'))->assertStatus(401);
+        $body = self::body(time());
+
+        $this->signed($body, 'another-secret')->assertStatus(401);
+        $this->hook($body, hash_hmac('sha256', $body, 'whsec_test'))->assertStatus(401);
     }
 
     public function testChangedBodyIs401(): void
     {
-        $this->hook(str_replace('sent', 'failed', self::BODY), Signature::compute(self::BODY, 'whsec_test'))->assertStatus(401);
+        $body = self::body(time());
+
+        $this->hook(str_replace('sent', 'failed', $body), Signature::compute($body, 'whsec_test'))->assertStatus(401);
+    }
+
+    public function testStaleEventIs401(): void
+    {
+        $this->signed(self::body(time() - 400))->assertStatus(401);
+        $this->signed(self::body(time() + 400))->assertStatus(401);
+        $this->signed(self::body(time() - 200))->assertOk();
+    }
+
+    public function testToleranceComesFromConfig(): void
+    {
+        config(['sendrail.webhook_tolerance' => 30]);
+        $this->signed(self::body(time() - 60))->assertStatus(401);
+
+        $this->laravel()->forgetInstance(Verifier::class);
+        config(['sendrail.webhook_tolerance' => 3600]);
+        $this->signed(self::body(time() - 1800))->assertOk();
+
+        $this->laravel()->forgetInstance(Verifier::class);
+        config(['sendrail.webhook_tolerance' => 0]);
+        $this->signed(self::body(1000000000))->assertOk();
+    }
+
+    public function testBodyWithoutTimestampIsRefusedUnlessAllowed(): void
+    {
+        $this->signed(self::OLD_BODY)->assertStatus(401);
+
+        $this->laravel()->forgetInstance(Verifier::class);
+        config(['sendrail.webhook_allow_missing_timestamp' => true]);
+        $this->signed(self::OLD_BODY)->assertOk()->assertJson(['event_id' => null, 'timestamp' => null, 'status' => 'sent']);
     }
 
     public function testSignedBodyThatIsNotAnEventIs400(): void
     {
-        $this->hook('{"hello":"world"}', Signature::compute('{"hello":"world"}', 'whsec_test'))->assertStatus(400);
+        $this->signed('{"hello":"world"}')->assertStatus(400);
     }
 
     public function testWithoutConfiguredSecretNothingPasses(): void
@@ -81,11 +141,11 @@ final class WebhookMiddlewareTest extends TestCase
         $this->laravel()->forgetInstance(Verifier::class);
         config(['sendrail.webhook_secret' => '']);
 
-        $this->hook(self::BODY, Signature::compute(self::BODY, ''))->assertStatus(500);
+        $this->signed(self::body(time()), '')->assertStatus(500);
     }
 
     public function testEventHelperNeedsTheMiddleware(): void
     {
-        $this->call('POST', '/unprotected', [], [], [], [], self::BODY)->assertStatus(500);
+        $this->call('POST', '/unprotected', [], [], [], [], self::body(time()))->assertStatus(500);
     }
 }

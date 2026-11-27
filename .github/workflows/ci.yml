@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  COMPOSER_ROOT_VERSION: 0.1.0
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -12,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Laravel 11 no longer gets security fixes; Composer refuses to install it unless the advisory block is lifted.
-          - {php: '8.2', testbench: '^9.0', insecure: true}
+          # Laravel 12
           - {php: '8.2', testbench: '^10.0'}
           - {php: '8.4', testbench: '^10.0'}
-          - {php: '8.3', testbench: '^11.0'}
           - {php: '8.5', testbench: '^10.0'}
+          # Laravel 13
+          - {php: '8.3', testbench: '^11.0'}
           - {php: '8.6', testbench: '^11.0'}
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +29,6 @@ jobs:
           php-version: ${{ matrix.php }}
           coverage: none
       - run: composer validate --strict
-      - if: ${{ matrix.insecure }}
-        run: composer config policy.advisories.block false
       - run: composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}"
       - run: composer update --no-interaction --no-progress
       - run: vendor/bin/phpstan analyse --no-progress

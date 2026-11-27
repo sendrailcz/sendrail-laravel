@@ -4,9 +4,9 @@ Laravel integration for [Sendrail](https://sendrail.cz), the Czech SMS API, buil
 
 - `Sendrail` facade and the SDK client in the container
 - notification channel `sendrail`
-- middleware that verifies the signature of incoming webhooks
+- middleware that verifies the signature and the age of incoming webhooks
 
-Laravel 11, 12 and 13, PHP 8.2 or newer. Česky: [níže](#česky).
+Laravel 12 and 13, PHP 8.2 or newer (Laravel 13 needs PHP 8.3). Česky: [níže](#česky).
 
 ## Installation
 
@@ -23,7 +23,7 @@ SENDRAIL_WEBHOOK_SECRET=…
 
 A key starting with `sr_test_` sends nothing and charges nothing; use it in development and tests.
 
-To change the timeout, the number of retries or the API address, publish the config:
+To change the timeout, the number of retries, the webhook tolerance or the API address, publish the config:
 
 ```
 php artisan vendor:publish --tag=sendrail-config
@@ -38,6 +38,10 @@ $message = Sendrail::send('+420777123456', 'Your order is ready.', idempotencyKe
 
 Sendrail::messages()->sendTemplate('+420777123456', 'order-ready', ['name' => 'Jana']);
 Sendrail::messages()->get($message['id']);
+
+foreach (Sendrail::messages()->iterate(status: 'failed') as $failed) {
+    // every failed message of the key, newest first, with its text
+}
 
 $verification = Sendrail::verify()->send('+420777123456', app: config('app.name'));
 Sendrail::verify()->isValid($verification['id'], $request->input('code'));
@@ -98,15 +102,21 @@ Unless you set your own, the idempotency key is the id of the notification. It i
 
 ## Webhooks
 
-Set the webhook address on the key in the Sendrail dashboard and put its signing secret into `SENDRAIL_WEBHOOK_SECRET`. The `sendrail.webhook` middleware lets through only requests with a valid `X-Sendrail-Signature` (401 otherwise):
+Set the webhook address on the key in the Sendrail dashboard and put its signing secret into `SENDRAIL_WEBHOOK_SECRET`. The `sendrail.webhook` middleware lets through only requests with a valid `X-Sendrail-Signature` that are not older than 300 seconds (401 otherwise):
 
 ```php
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Sendrail\Laravel\Http\Middleware\VerifyWebhookSignature;
 use Sendrail\Webhook\Event;
 
 Route::post('/webhooks/sendrail', function (Request $request) {
     $event = VerifyWebhookSignature::event($request);
+
+    // the id is the same for every repeat of one event: handle each only once
+    if (! Cache::add("sendrail:{$event->id}", true, now()->addDays(2))) {
+        return response()->noContent();
+    }
 
     if ($event->is(Event::MESSAGE_FINAL)) {
         // $event->data['id'], $event->data['status']: sent, failed, cancelled, rejected
@@ -116,7 +126,18 @@ Route::post('/webhooks/sendrail', function (Request $request) {
 })->middleware('sendrail.webhook');
 ```
 
-Put the route into `routes/api.php`, or exclude it from CSRF protection. Events: `message.final`, `message.received`, `call.missed`, `optout.created`. Answer within 5 seconds (dispatch a job for slow work); the same event can arrive more than once.
+Put the route into `routes/api.php`, or exclude it from CSRF protection. Events: `message.final`, `message.received`, `call.missed`, `optout.created`.
+
+**Repeats.** Answer within 5 seconds (dispatch a job for slow work), otherwise Sendrail posts the event again. The same event can therefore arrive more than once; deduplicate by `$event->id` (`evt_…`) as above, or with a unique database column.
+
+**Replays.** Every webhook carries a signed `timestamp` of the delivery attempt. The middleware refuses a request whose timestamp differs from the server clock by more than `sendrail.webhook_tolerance` seconds, so a recorded request cannot be sent again later:
+
+| `.env` | Default | |
+|---|---|---|
+| `SENDRAIL_WEBHOOK_TOLERANCE` | `300` | allowed age in seconds; `0` switches the check off |
+| `SENDRAIL_WEBHOOK_ALLOW_MISSING_TIMESTAMP` | `false` | also accept correctly signed bodies without a timestamp (old format); leave it off |
+
+A wrong signature and a stale or missing timestamp answer 401, a signed body that is not an event 400. `$event->timestamp` is the Unix time of the delivery.
 
 ## Testing your application
 
@@ -128,7 +149,7 @@ $this->app->instance(\Sendrail\Laravel\SendrailServiceProvider::HTTP_CLIENT, $mo
 
 ## Česky
 
-Integrace českého SMS API [Sendrail](https://sendrail.cz) do Laravelu 11, 12 a 13.
+Integrace českého SMS API [Sendrail](https://sendrail.cz) do Laravelu 12 a 13.
 
 ```
 composer require sendrail/laravel
@@ -143,7 +164,7 @@ Sendrail::send('+420777123456', 'Objednávka je připravena.', idempotencyKey: "
 ```
 
 - Notifikace: kanál `sendrail`, metoda `toSendrail()` vrací `SendrailMessage` nebo text, číslo dodá `routeNotificationForSendrail()`.
-- Webhook: middleware `sendrail.webhook` ověří podpis `X-Sendrail-Signature`, událost vrátí `VerifyWebhookSignature::event($request)`.
+- Webhook: middleware `sendrail.webhook` ověří podpis `X-Sendrail-Signature` a stáří požadavku (výchozí tolerance 300 s, `SENDRAIL_WEBHOOK_TOLERANCE`, `0` = vypnuto), událost vrátí `VerifyWebhookSignature::event($request)`. Stejná událost může přijít víckrát, deduplikujte podle `$event->id`.
 - Chyby API jsou výjimky `Sendrail\Exception\ApiException` s `httpStatus` a `errorCode`.
 
 Dokumentace API: <https://sendrail.cz/docs>. Podpora: info@sendrail.cz.

@@ -17,6 +17,18 @@ return [
     'webhook_secret' => env('SENDRAIL_WEBHOOK_SECRET'),
 
     /*
+    | Seconds the signed timestamp of a webhook may differ from the clock of this server.
+    | Older requests are refused, so a recorded request cannot be replayed later. 0 = not checked.
+    */
+    'webhook_tolerance' => (int) env('SENDRAIL_WEBHOOK_TOLERANCE', 300),
+
+    /*
+    | Accept correctly signed webhooks that carry no timestamp at all (the format Sendrail
+    | sent before timestamps were added). Leave off: such a request can be replayed forever.
+    */
+    'webhook_allow_missing_timestamp' => (bool) env('SENDRAIL_WEBHOOK_ALLOW_MISSING_TIMESTAMP', false),
+
+    /*
     | Change only if Sendrail support tells you to.
     */
     'base_url' => env('SENDRAIL_BASE_URL', 'https://api.sendrail.cz'),

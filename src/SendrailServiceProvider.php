@@ -67,7 +67,13 @@ class SendrailServiceProvider extends ServiceProvider
                 throw new \RuntimeException('The Sendrail webhook signing secret is not set. Put SENDRAIL_WEBHOOK_SECRET into .env (config sendrail.webhook_secret).');
             }
 
-            return new Verifier($secret);
+            $tolerance = self::config($app, 'webhook_tolerance');
+
+            return new Verifier(
+                $secret,
+                is_numeric($tolerance) ? max(0, (int) $tolerance) : Verifier::DEFAULT_TOLERANCE,
+                self::config($app, 'webhook_allow_missing_timestamp') === true,
+            );
         });
     }
 
